@@ -12,6 +12,7 @@
  */
 
 import { MAX_EXTRA_CHARS, MAX_ZEN_WORD_LENGTH } from '../config.js';
+import { isBreakToken } from '../utils/text.js';
 
 /**
  * @typedef {object} EngineState
@@ -74,6 +75,7 @@ export function createTypingEngine({
 
   function typeCharacter(character) {
     if (targets[index] === undefined) return; // ran out of text; the session tops it up
+    if (!zen && isBreakToken(targets[index])) return; // a line break is typed with Enter
     const word = wordAt(index);
     const maxLength = zen ? MAX_ZEN_WORD_LENGTH : targets[index].length + MAX_EXTRA_CHARS;
     if (word.length >= maxLength) return;
@@ -87,6 +89,7 @@ export function createTypingEngine({
 
   function pressSpace() {
     if (wordAt(index) === '') return;
+    if (!zen && isBreakToken(targets[index + 1])) return; // the line ends here: Enter, not Space
     markStarted();
     const finishedWordIndex = index;
     if (!zen) recordKeystroke(wordAt(index) === targets[index]);
@@ -96,9 +99,41 @@ export function createTypingEngine({
     if (endsAtLastWord && index >= targets.length) onComplete?.();
   }
 
-  /** Going back into the previous word is allowed only to fix a mistake (always in zen). */
-  function canReturnToPreviousWord() {
-    return index > 0 && (zen || wordAt(index - 1) !== targets[index - 1]);
+  /**
+   * Enter ends a code line: it finishes the current word and types the
+   * line break that follows it in one key press. When a line break is the
+   * current token on its own (a blank line), Enter types just that break.
+   */
+  function pressEnter() {
+    if (zen || targets[index] === undefined) return;
+    if (isBreakToken(targets[index])) {
+      if (wordAt(index) !== '') return;
+      markStarted();
+      recordKeystroke(true);
+      typed[index] = '\n';
+      index += 1;
+      emit([index - 1, index]);
+    } else {
+      if (wordAt(index) === '' || !isBreakToken(targets[index + 1])) return;
+      markStarted();
+      const wordIndex = index;
+      recordKeystroke(wordAt(index) === targets[index]);
+      typed[index + 1] = '\n';
+      index += 2;
+      emit([wordIndex, wordIndex + 1, index]);
+    }
+    if (endsAtLastWord && index >= targets.length) onComplete?.();
+  }
+
+  /**
+   * The word Backspace may step back into, or -1. Going back is allowed only
+   * to fix a mistake (always in zen). A line break in between is stepped over.
+   */
+  function previousWordIndex() {
+    let previous = index - 1;
+    if (!zen && previous >= 0 && isBreakToken(targets[previous])) previous -= 1;
+    if (previous < 0 || (!zen && isBreakToken(targets[previous]))) return -1;
+    return zen || wordAt(previous) !== targets[previous] ? previous : -1;
   }
 
   function pressBackspace(deleteWholeWord) {
@@ -108,11 +143,17 @@ export function createTypingEngine({
       emit([index]);
       return;
     }
-    if (!canReturnToPreviousWord()) return;
+    const previous = previousWordIndex();
+    if (previous < 0) return;
     const leftIndex = index;
-    index -= 1;
+    const changed = [];
+    for (let k = previous; k <= leftIndex; k += 1) {
+      if (k > previous) delete typed[k]; // un-type any line break we step back over
+      changed.push(k);
+    }
+    index = previous;
     if (deleteWholeWord) typed[index] = '';
-    emit([leftIndex, index]);
+    emit(changed);
   }
 
   /**
@@ -133,6 +174,10 @@ export function createTypingEngine({
     }
     if (event.key === 'Backspace') {
       pressBackspace(event.altKey);
+      return true;
+    }
+    if (event.key === 'Enter') {
+      pressEnter();
       return true;
     }
     if (event.key === ' ') {

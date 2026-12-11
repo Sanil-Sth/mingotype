@@ -13,6 +13,7 @@
 
 import { CHARS_PER_WORD, PERCENT, SECONDS_PER_MINUTE, RESULT_DECIMALS } from '../config.js';
 import { roundTo } from '../utils/format.js';
+import { isBreakToken, typedTarget } from '../utils/text.js';
 
 /**
  * Arithmetic mean. Returns 0 for an empty list.
@@ -88,6 +89,8 @@ export function calculateConsistency(perSecondWpm) {
  * Words before `currentIndex` were finished with Space, so their trailing
  * space counts (as correct only if the whole word was right) and untyped
  * letters count as "missed". The current word counts only what was typed.
+ * In code, a word that ends a line is finished with Enter instead: the line
+ * break token counts as one typed character and the word gets no extra space.
  *
  * @param {string[]} targets - Target words.
  * @param {string[]} typed - What the user typed per word (may be shorter).
@@ -103,7 +106,7 @@ export function countCharacters(targets, typed, currentIndex) {
 
   const lastIndex = Math.min(currentIndex, targets.length - 1);
   for (let i = 0; i <= lastIndex; i += 1) {
-    const target = targets[i];
+    const target = typedTarget(targets[i]);
     const word = typed[i] ?? '';
     for (let j = 0; j < word.length; j += 1) {
       if (j >= target.length) extra += 1;
@@ -112,7 +115,8 @@ export function countCharacters(targets, typed, currentIndex) {
     }
     if (i < currentIndex) {
       missed += Math.max(0, target.length - word.length);
-      if (word === target) correctSpaces += 1;
+      const endsLine = isBreakToken(targets[i]) || isBreakToken(targets[i + 1]);
+      if (word === target && !endsLine) correctSpaces += 1;
     }
   }
   return { correct: matching + correctSpaces, incorrect, extra, missed };

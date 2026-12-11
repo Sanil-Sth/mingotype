@@ -4,16 +4,17 @@
  * - time / words: sample entries at random, split them into words, and never
  *   repeat the same word twice in a row (also across entry boundaries).
  * - quote: pick one entry, optionally filtered by length.
+ * - code: whole programs, chained one after another (see createCodeStream).
  * - zen: no target text at all.
  */
 
-import { TIME_MODE_INITIAL_WORDS } from '../config.js';
+import { BREAKS_BETWEEN_PROGRAMS, TIME_MODE_INITIAL_WORDS } from '../config.js';
 import { SENTENCES } from '../data/sentences.js';
 import { PASSAGES } from '../data/passages.js';
 import { CODE_SNIPPETS } from '../data/codeSnippets.js';
 import { SYMBOL_DRILLS } from '../data/symbolDrills.js';
-import { pickDifferent, pickRandom } from '../utils/random.js';
-import { tokenize, wordKey } from '../utils/text.js';
+import { pickDifferent, pickRandom, shuffle } from '../utils/random.js';
+import { countWordTokens, isBreakToken, makeBreakToken, tokenize, tokenizeProgram, wordKey } from '../utils/text.js';
 
 /** Entries used for streams of words (time and words modes). */
 const WORD_SOURCES = Object.freeze({
@@ -77,6 +78,71 @@ export function sampleWords(entries, count, previousWord = null, rng = Math.rand
 }
 
 /**
+ * An endless supply of code, one whole program after another. Programs come
+ * from a shuffled bag (so none repeats until all were used, and never twice in
+ * a row), and a blank line separates one program from the next.
+ * @param {string} language
+ * @param {() => number} [rng]
+ * @returns {{take: (minWords: number) => string[], markStarted: () => void}}
+ */
+export function createCodeStream(language, rng = Math.random) {
+  const pool = poolFor(WORD_SOURCES, 'code', language);
+  let bag = [];
+  let lastEntry = null;
+  let started = false;
+
+  function nextEntry() {
+    if (bag.length === 0) {
+      bag = shuffle(pool, rng);
+      // Don't start a fresh bag with the program that just finished.
+      if (bag.length > 1 && bag[0] === lastEntry) bag.push(bag.shift());
+    }
+    lastEntry = bag.shift();
+    return lastEntry;
+  }
+
+  return {
+    /** Tell the stream a program is already on screen, so the next one gets a blank line first. */
+    markStarted() {
+      started = true;
+    },
+
+    /**
+     * Whole programs until there are at least `minWords` words.
+     * @param {number} minWords
+     * @returns {string[]} Words and line-break tokens.
+     */
+    take(minWords) {
+      const tokens = [];
+      while (countWordTokens(tokens) < minWords) {
+        if (started) {
+          for (let i = 0; i < BREAKS_BETWEEN_PROGRAMS; i += 1) tokens.push(makeBreakToken(0));
+        }
+        tokens.push(...tokenizeProgram(nextEntry().text));
+        started = true;
+      }
+      return tokens;
+    },
+  };
+}
+
+/**
+ * Cut a token list down to `count` words (line breaks inside are kept), so it
+ * always ends on a word rather than a dangling line break.
+ * @param {string[]} tokens
+ * @param {number} count
+ * @returns {string[]}
+ */
+export function trimToWords(tokens, count) {
+  let seen = 0;
+  for (let i = 0; i < tokens.length; i += 1) {
+    if (!isBreakToken(tokens[i])) seen += 1;
+    if (seen === count) return tokens.slice(0, i + 1);
+  }
+  return tokens;
+}
+
+/**
  * Pick one quote, honouring the length filter when possible.
  * @param {string} content - "english" | "code" | "symbols".
  * @param {string} lengthFilter - "all" | "short" | "medium" | "long".
@@ -88,26 +154,30 @@ export function sampleWords(entries, count, previousWord = null, rng = Math.rand
 export function pickQuote(content, lengthFilter, avoidText = null, rng = Math.random, language = undefined) {
   const pool = poolFor(QUOTE_SOURCES, content, language);
   const matching = lengthFilter === 'all' ? pool : pool.filter((entry) => entry.length === lengthFilter);
-  const candidates = (matching.length > 0 ? matching : pool).filter((entry) => entry.text !== avoidText);
+  const sameAsBefore = (entry) =>
+    (content === 'code' ? tokenizeProgram(entry.text).join(' ') : entry.text) === avoidText;
+  const candidates = (matching.length > 0 ? matching : pool).filter((entry) => !sameAsBefore(entry));
   const entry = pickRandom(candidates.length > 0 ? candidates : pool, rng);
-  return tokenize(entry.text);
+  return content === 'code' ? tokenizeProgram(entry.text) : tokenize(entry.text);
 }
 
 /**
  * Build the target words for a new test.
  * @param {{mode: string, content: string, amounts: Object}} settings
- * @param {{rng?: () => number, avoidText?: string|null}} [options]
+ * @param {{rng?: () => number, avoidText?: string|null, codeStream?: {take: Function}|null}} [options]
  *   `avoidText` is the previous test's text, so quote mode doesn't repeat it.
+ *   `codeStream` (from createCodeStream) supplies code for time and words modes.
  * @returns {string[]}
  */
-export function generateWords(settings, { rng = Math.random, avoidText = null } = {}) {
+export function generateWords(settings, { rng = Math.random, avoidText = null, codeStream = null } = {}) {
   const { mode, content, language, amounts } = settings;
   const wordPool = poolFor(WORD_SOURCES, content, language);
+  const stream = content === 'code' ? (codeStream ?? createCodeStream(language, rng)) : null;
   switch (mode) {
     case 'time':
-      return sampleWords(wordPool, TIME_MODE_INITIAL_WORDS, null, rng);
+      return stream ? stream.take(TIME_MODE_INITIAL_WORDS) : sampleWords(wordPool, TIME_MODE_INITIAL_WORDS, null, rng);
     case 'words':
-      return sampleWords(wordPool, amounts.words, null, rng);
+      return stream ? trimToWords(stream.take(amounts.words), amounts.words) : sampleWords(wordPool, amounts.words, null, rng);
     case 'quote':
       return pickQuote(content, amounts.quote, avoidText, rng, language);
     default:
@@ -121,8 +191,10 @@ export function generateWords(settings, { rng = Math.random, avoidText = null } 
  * @param {number} count
  * @param {string} previousWord
  * @param {() => number} [rng]
+ * @param {{take: Function}|null} [codeStream] - Continues the code the test started with.
  * @returns {string[]}
  */
-export function generateMoreWords(settings, count, previousWord, rng = Math.random) {
+export function generateMoreWords(settings, count, previousWord, rng = Math.random, codeStream = null) {
+  if (settings.content === 'code' && codeStream) return codeStream.take(count);
   return sampleWords(poolFor(WORD_SOURCES, settings.content, settings.language), count, previousWord, rng);
 }

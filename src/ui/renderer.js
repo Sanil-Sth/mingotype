@@ -7,10 +7,16 @@
  *
  * Character classes: (none) untyped · correct · incorrect · extra.
  * Words that were left with mistakes get a `word-error` underline.
+ *
+ * Code: a line-break token is drawn as a small ↵ "word" that the player
+ * types with Enter. After it the renderer adds a full-width spacer (which
+ * forces a new line) and a blank `indent` element, so the next line starts
+ * indented without the player typing any spaces.
  */
 
-import { ACTIVE_LINE_INDEX } from '../config.js';
+import { ACTIVE_LINE_INDEX, LINE_BREAK_GLYPH } from '../config.js';
 import { el } from '../utils/dom.js';
+import { breakIndent, isBreakToken } from '../utils/text.js';
 
 /**
  * @param {{wordsElement: HTMLElement, caretElement: HTMLElement}} elements
@@ -18,14 +24,29 @@ import { el } from '../utils/dom.js';
  */
 export function createRenderer({ wordsElement, caretElement }) {
   let wordElements = [];
+  /** Spacer and indent elements between lines; they are not words. */
+  let layoutElements = [];
   let zenMode = false;
   let caretTarget = { index: 0, typedLength: 0 };
 
-  function ensureWordElements(count) {
-    while (wordElements.length < count) {
-      const word = el('span', { className: 'word' });
-      wordsElement.append(word);
-      wordElements.push(word);
+  /** Create the element for the next word (words are always created in order). */
+  function createWordElement(target) {
+    const isBreak = !zenMode && isBreakToken(target);
+    const word = el('span', { className: isBreak ? 'word word-break' : 'word' });
+    wordsElement.append(word);
+    wordElements.push(word);
+    if (isBreak) {
+      const spacer = el('span', { className: 'line-break' });
+      wordsElement.append(spacer);
+      layoutElements.push(spacer);
+      const indent = breakIndent(target);
+      if (indent > 0) {
+        // The flex column-gap already supplies one character of the indent.
+        const blank = el('span', { className: 'indent' });
+        blank.style.width = `${indent - 1}ch`;
+        wordsElement.append(blank);
+        layoutElements.push(blank);
+      }
     }
   }
 
@@ -37,8 +58,18 @@ export function createRenderer({ wordsElement, caretElement }) {
     return typed[j] === target[j] ? 'correct' : 'incorrect';
   }
 
+  /** A line break shows one ↵ glyph, correct once Enter was pressed. */
+  function renderBreak(i, typed) {
+    const status = typed === '' ? '' : ' correct';
+    wordElements[i].replaceChildren(el('span', { className: `char${status}`, text: LINE_BREAK_GLYPH }));
+  }
+
   function renderWord(i, target, typed, isPast) {
-    ensureWordElements(i + 1);
+    if (wordElements.length === i) createWordElement(target);
+    if (!zenMode && isBreakToken(target)) {
+      renderBreak(i, typed);
+      return;
+    }
     const length = zenMode ? typed.length : Math.max(target.length, typed.length);
     const characters = [];
     for (let j = 0; j < length; j += 1) {
@@ -101,7 +132,9 @@ export function createRenderer({ wordsElement, caretElement }) {
       zenMode = zen;
       withoutTransitions(() => {
         wordElements.forEach((word) => word.remove());
+        layoutElements.forEach((item) => item.remove());
         wordElements = [];
+        layoutElements = [];
         targets.forEach((target, i) => renderWord(i, target, '', false));
         wordsElement.style.transform = 'translateY(0)';
         caretTarget = { index: 0, typedLength: 0 };

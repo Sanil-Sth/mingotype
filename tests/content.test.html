@@ -14,11 +14,13 @@
     import { CODE_SNIPPETS } from '../src/data/codeSnippets.js';
     import { SYMBOL_DRILLS } from '../src/data/symbolDrills.js';
     import { generateWords, sampleWords, pickQuote } from '../src/engine/textGenerator.js';
-    import { wordKey } from '../src/utils/text.js';
+    import { wordKey, isBreakToken, countWordTokens, tokenizeProgram } from '../src/utils/text.js';
+    import { createCodeStream } from '../src/engine/textGenerator.js';
 
     const LENGTHS = ['short', 'medium', 'long'];
     const sentenceCount = (text) => (text.match(/[.!?](\s|$)/g) ?? []).length;
-    const printableAscii = /^[\x20-\x7e]+$/;
+    const printableAscii = /^[\x20-\x7e\n]+$/; // code programs span several lines
+    const COMMENT_START = { js: '//', java: '//', c: '//', python: '#' };
 
     test('at least 150 sentences', () => ok(SENTENCES.length >= 150, `found ${SENTENCES.length}`));
     test('at least 40 passages', () => ok(PASSAGES.length >= 40, `found ${PASSAGES.length}`));
@@ -56,18 +58,56 @@
       }
       equal(new Set(CODE_SNIPPETS.map((e) => e.language)).size, 4);
     });
+    test('every code program is real multi-line code that starts with a comment', () => {
+      for (const { text, language } of CODE_SNIPPETS) {
+        const lines = text.split('\n');
+        ok(lines.length >= 3, `too short: ${text}`);
+        ok(lines[0].startsWith(COMMENT_START[language]), `first line is not a comment: ${lines[0]}`);
+        ok(lines.every((line) => line.trim() !== '' && line === line.trimEnd()), `blank or trailing space in: ${lines[0]}`);
+        ok(!text.includes('\t'), `tab in: ${lines[0]}`);
+      }
+    });
+    test('code programs keep their indentation', () => {
+      for (const language of ['python', 'java', 'c', 'js']) {
+        const indented = CODE_SNIPPETS.filter((e) => e.language === language && /\n {2,}\S/.test(e.text));
+        ok(indented.length >= 8, `${language}: only ${indented.length} programs are indented`);
+      }
+    });
+    test('tokenizeProgram keeps line breaks and indentation', () => {
+      const tokens = tokenizeProgram('a b\n  c\nd');
+      equal(JSON.stringify(tokens), JSON.stringify(['a', 'b', '\n  ', 'c', '\n', 'd']));
+    });
+    test('the code stream chains whole programs with a blank line between them', () => {
+      for (const language of ['python', 'java', 'c', 'js']) {
+        const stream = createCodeStream(language);
+        const tokens = [...stream.take(150), ...stream.take(150)];
+        const gaps = tokens.filter((t, i) => isBreakToken(t) && isBreakToken(tokens[i + 1])).length;
+        ok(gaps >= 2, `${language}: ${gaps} blank lines between programs`);
+        ok(!isBreakToken(tokens[0]) && !isBreakToken(tokens.at(-1)), `${language}: starts or ends on a break`);
+      }
+    });
+    test('the code stream plays every program once before repeating one', () => {
+      const pool = CODE_SNIPPETS.filter((e) => e.language === 'java');
+      const stream = createCodeStream('java');
+      const seen = new Set();
+      for (let i = 0; i < pool.length; i += 1) {
+        const first = stream.take(1).filter((t) => !isBreakToken(t)).join(' ');
+        ok(!seen.has(first), 'repeated before the bag was empty');
+        seen.add(first);
+      }
+    });
     test('symbol drills include the required bracket pattern', () => ok(SYMBOL_DRILLS.some((e) => e.text.startsWith('{} [] () <> ;;'))));
 
     // ---- generator
     const settingsFor = (mode, content, amounts = {}) => ({ mode, content, amounts: { time: 30, words: 25, quote: 'all', ...amounts } });
     test('words mode returns exactly the requested count, for every content type', () => {
       for (const content of ['english', 'code', 'symbols']) for (const count of [10, 25, 50, 100]) {
-        equal(generateWords(settingsFor('words', content, { words: count })).length, count, `${content} ${count}`);
+        equal(countWordTokens(generateWords(settingsFor('words', content, { words: count }))), count, `${content} ${count}`);
       }
     });
     test('time mode generates a long stream of words', () => ok(generateWords(settingsFor('time', 'english')).length >= 100));
     test('never repeats the same word twice in a row', () => {
-      for (const content of ['english', 'code', 'symbols']) for (let run = 0; run < 30; run += 1) {
+      for (const content of ['english', 'symbols']) for (let run = 0; run < 30; run += 1) {
         const words = generateWords(settingsFor('words', content, { words: 100 }));
         for (let i = 1; i < words.length; i += 1) ok(wordKey(words[i]) !== wordKey(words[i - 1]), `${content}: "${words[i - 1]}" "${words[i]}"`);
       }
@@ -88,7 +128,7 @@
     });
     test('code mode only uses the chosen language', () => {
       for (const language of ['python', 'java', 'c', 'js']) {
-        const allowed = new Set(CODE_SNIPPETS.filter((e) => e.language === language).flatMap((e) => e.text.split(/\s+/)));
+        const allowed = new Set(CODE_SNIPPETS.filter((e) => e.language === language).flatMap((e) => tokenizeProgram(e.text)));
         for (const mode of ['words', 'time', 'quote']) {
           const words = generateWords({ ...settingsFor(mode, 'code'), language });
           ok(words.length > 0 && words.every((w) => allowed.has(w)), `${language} ${mode}`);

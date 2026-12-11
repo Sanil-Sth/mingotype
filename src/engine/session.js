@@ -15,7 +15,7 @@ import {
 } from '../config.js';
 import { createTypingEngine } from './typingEngine.js';
 import { createTimer } from './timer.js';
-import { generateWords, generateMoreWords } from './textGenerator.js';
+import { createCodeStream, generateWords, generateMoreWords } from './textGenerator.js';
 import { calculateRawWpm, calculateWpm, countCharacters, summarizeTest } from './stats.js';
 import { getAmount, roundTo } from '../utils/format.js';
 
@@ -43,7 +43,10 @@ export function createSession({ settings, words = null, avoidText = null, render
   const { mode, content } = settings;
   const zen = mode === 'zen';
   const durationSeconds = mode === 'time' ? settings.amounts.time : null;
-  const initialWords = zen ? [] : (words ?? generateWords(settings, { avoidText }));
+  // Code is served as whole programs chained together; the stream also tops up time tests.
+  const codeStream = content === 'code' && !zen ? createCodeStream(settings.language) : null;
+  if (codeStream && words) codeStream.markStarted(); // a repeated test: its code is already chosen
+  const initialWords = zen ? [] : (words ?? generateWords(settings, { avoidText, codeStream }));
 
   /** @type {Sample[]} */
   const samples = [];
@@ -77,7 +80,7 @@ export function createSession({ settings, words = null, avoidText = null, render
     renderer.update(state, indices);
     if (mode !== 'time') liveDisplay.setProgress(describeProgress(state));
     if (mode === 'time' && state.targets.length - state.index < TIME_MODE_TOPUP_THRESHOLD) {
-      const more = generateMoreWords(settings, TIME_MODE_TOPUP_SIZE, state.targets.at(-1));
+      const more = generateMoreWords(settings, TIME_MODE_TOPUP_SIZE, state.targets.at(-1), Math.random, codeStream);
       engine.appendWords(more);
       renderer.appendWords(more);
     }

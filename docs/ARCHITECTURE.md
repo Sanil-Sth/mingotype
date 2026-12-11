@@ -58,9 +58,11 @@ The engine layer (everything in `engine/`, `storage/`, `state.js`) never touches
 - **Targeted rendering.** Only changed words are rebuilt on each key press.
 - **Text safety.** All DOM is built with `createElement` and `textContent`. There is no `innerHTML`.
 - **Per-second chart samples** store cumulative WPM, cumulative raw WPM, the raw speed of that second alone (used for consistency), and the number of mistakes in that second (drawn as error markers).
-- **Code and symbols** are typed as space-separated words like any other text. Multi-line snippets are flattened to one line.
+- **Code and symbols** are typed as space-separated words like any other text. Code is the exception: each entry is a real multi-line program whose first line is a comment saying what it does. `tokenizeProgram` (in `utils/text.js`) turns a program into words plus **line-break tokens**: the string `"\n"` followed by the next line's indentation. A line-break token is typed with Enter (its indentation is shown but never typed). `createCodeStream` (in `textGenerator.js`) deals programs from a shuffled bag and puts one blank line between them, so when one program ends the next begins. Code entries carry a language tag (`python`, `java`, `c`, `js`) and the stream only uses the language chosen in the mode bar.
+- **Enter in code tests** types a line break instead of restarting (Tab still restarts). Enter finishes the current word and the break that follows it in one key press; Space is ignored at the end of a line. Backspace may step back over a line break into a wrong word. In scoring, the break counts as one correct character and the word before it gets no trailing-space credit.
+- **Rendering code:** the renderer draws each break as a dim `↵` word, followed by a full-width spacer element (forces a new line) and an `indent` element (sets the indentation).
 
 ## Storage format
 
-`localStorage["mingotype:data"]` holds `{ version, history: [...], bests: { "mode:amount:content": {...} } }`. Every read is validated; unknown versions or garbage are treated as empty. To change the shape, bump `STORAGE_VERSION` in `config.js` and add a migration in `storage.js`.
-`localStorage["mingotype:settings"]` remembers the last mode, content type, and amounts.
+`localStorage["mingotype:data"]` holds `{ version, history: [...], bests: {...} }`. Each best is stored under the key `mode:amount:content`, or `mode:amount:code:language` for code. Every read is validated; unknown versions or garbage are treated as empty. To change the shape, bump `STORAGE_VERSION` in `config.js` and add a migration in `storage.js`.
+`localStorage["mingotype:settings"]` remembers the last mode, content type, code language, and amounts.

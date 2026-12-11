@@ -42,3 +42,19 @@ export function pickDifferent(items, previous, rng = Math.random) {
   }
   return choice;
 }
+
+/**
+ * Return a shuffled copy of an array (Fisher-Yates).
+ * @template T
+ * @param {T[]} items
+ * @param {() => number} [rng=Math.random]
+ * @returns {T[]}
+ */
+export function shuffle(items, rng = Math.random) {
+  const copy = [...items];
+  for (let i = copy.length - 1; i > 0; i -= 1) {
+    const j = randomInt(i + 1, rng);
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  return copy;
+}

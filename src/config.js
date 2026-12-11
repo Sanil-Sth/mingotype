@@ -71,9 +71,16 @@ export const TIME_MODE_TOPUP_SIZE = 60;
  */
 export const LENGTH_LIMITS = Object.freeze({
   english: Object.freeze({ short: 80, medium: 160 }),
-  code: Object.freeze({ short: 40, medium: 70 }),
+  code: Object.freeze({ short: 200, medium: 280 }),
   symbols: Object.freeze({ short: 30, medium: 50 }),
 });
+
+// ----------------------------------------------------------- code layout
+
+/** Symbol drawn where the Enter key must be pressed at the end of a code line. */
+export const LINE_BREAK_GLYPH = '\u21b5';
+/** Line breaks placed between two chained programs: end the line, then one blank line. */
+export const BREAKS_BETWEEN_PROGRAMS = 2;
 
 // ------------------------------------------------------------- typing input
 

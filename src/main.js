@@ -40,6 +40,7 @@ const area = requireElement('#typing-area');
 const views = Object.fromEntries(Object.entries(VIEW_IDS).map(([name, id]) => [name, requireElement(`#${id}`)]));
 const storageNotice = requireElement('#storage-notice');
 const zenHint = requireElement('#hint-zen');
+const enterHint = requireElement('#hint-enter');
 
 const renderer = createRenderer({ wordsElement: requireElement('#words'), caretElement: requireElement('#caret') });
 const liveDisplay = createLiveDisplay({
@@ -55,6 +56,11 @@ let disposeResults = () => {};
 
 // -------------------------------------------------------------- tests
 
+/** Code tests are typed line by line, so Enter is a typing key there. */
+function typesLineBreaks(settings) {
+  return settings.content === 'code' && settings.mode !== 'zen';
+}
+
 /**
  * Start a fresh test (or repeat one when `words` is given).
  * The test view is shown first, because the renderer measures the layout.
@@ -66,6 +72,7 @@ function startTest({ words = null, focus = true } = {}) {
 
   const { settings, lastWords } = store.getState();
   zenHint.hidden = settings.mode !== 'zen';
+  enterHint.hidden = !typesLineBreaks(settings);
   modeBar.render(settings);
   session = createSession({
     settings,
@@ -211,6 +218,7 @@ attachKeyboard({
   area,
   getView: () => store.getState().view,
   isZen: () => store.getState().settings.mode === 'zen',
+  enterTypesLines: () => typesLineBreaks(store.getState().settings),
   onKey: (event) => session?.handleKeyEvent(event) ?? false,
   onRestart: () => startTest(),
   onFinishZen: () => session?.finishZen(),

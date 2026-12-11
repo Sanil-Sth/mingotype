@@ -45,3 +45,79 @@ export function classifyLength(text, limits) {
 export function buildEntries(texts, limits) {
   return texts.map((text) => ({ text, length: classifyLength(text, limits) }));
 }
+
+// ------------------------------------------------------------ code layout
+//
+// Code is typed as a list of words like any other text, plus "line-break
+// tokens". A line-break token is the string "\n" followed by the indentation of
+// the NEXT line, e.g. "\n    " (a break, then four spaces). The player types
+// it by pressing Enter; the indentation is shown but filled in automatically,
+// like an editor's auto-indent.
+
+/** The one character a player must type for a line-break token. */
+const LINE_BREAK_CHARACTER = '\n';
+
+/**
+ * Is this word a line-break token?
+ * @param {string|undefined} word
+ * @returns {boolean}
+ */
+export function isBreakToken(word) {
+  return typeof word === 'string' && word.startsWith(LINE_BREAK_CHARACTER);
+}
+
+/**
+ * What must actually be typed for a word: the word itself, or just "\n" for a
+ * line-break token (its indentation is automatic).
+ * @param {string} word
+ * @returns {string}
+ */
+export function typedTarget(word) {
+  return isBreakToken(word) ? LINE_BREAK_CHARACTER : word;
+}
+
+/**
+ * Number of indentation spaces carried by a line-break token.
+ * @param {string} word
+ * @returns {number}
+ */
+export function breakIndent(word) {
+  return word.length - LINE_BREAK_CHARACTER.length;
+}
+
+/**
+ * Make a line-break token.
+ * @param {number} [indent=0] - Indentation of the line that follows.
+ * @returns {string}
+ */
+export function makeBreakToken(indent = 0) {
+  return LINE_BREAK_CHARACTER + ' '.repeat(indent);
+}
+
+/**
+ * Count the words in a token list, ignoring line-break tokens.
+ * @param {string[]} tokens
+ * @returns {number}
+ */
+export function countWordTokens(tokens) {
+  return tokens.filter((token) => !isBreakToken(token)).length;
+}
+
+/**
+ * Turn a multi-line program into tokens: its words, with a line-break token
+ * (carrying the next line's indentation) at the end of every line but the last.
+ * @param {string} program
+ * @returns {string[]}
+ */
+export function tokenizeProgram(program) {
+  const lines = program.split('\n');
+  const tokens = [];
+  lines.forEach((line, i) => {
+    tokens.push(...tokenize(line));
+    if (i < lines.length - 1) {
+      const nextIndent = lines[i + 1].length - lines[i + 1].trimStart().length;
+      tokens.push(makeBreakToken(nextIndent));
+    }
+  });
+  return tokens;
+}

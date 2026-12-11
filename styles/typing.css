@@ -63,6 +63,21 @@ body.is-running .live-display {
   height: var(--typing-line-height);
 }
 
+/* Code: a line break is a small glyph; the spacer forces the next word onto a new line. */
+.word-break {
+  opacity: 0.55;
+}
+
+.line-break {
+  flex-basis: 100%;
+  height: 0;
+}
+
+.indent {
+  height: var(--typing-line-height);
+  flex-shrink: 0;
+}
+
 .word-error {
   text-decoration: underline 2px var(--color-error);
   text-underline-offset: 0.3em;
